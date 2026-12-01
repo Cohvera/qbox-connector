@@ -273,6 +273,10 @@ class ReaderTests(unittest.TestCase):
 
 
     def test_extra_columns_do_not_change_selection_or_required_fields(self):
+        price_query, price_names, price_columns = reader.portal_selection({'selectedColumns':['CalcPrijs']})
+        self.assertIn(',P.CalcPrijs FROM ', price_query)
+        self.assertEqual(price_names[-1], 'extra_CalcPrijs')
+        self.assertEqual(price_columns, ['CalcPrijs'])
         query, names, columns = reader.portal_selection({'selectedColumns':['MEMO','A_PC']})
         self.assertEqual(query.split(' FROM ',1)[1],reader.PORTAL_QUERY.split(' FROM ',1)[1])
         self.assertEqual(names[:len(reader.PORTAL_FIELDS)],reader.PORTAL_FIELDS)
@@ -287,13 +291,13 @@ class ReaderTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             root=Path(directory)
             config=root/'connection.json';config.write_text('{}')
-            (root/'reader-options.json').write_text('{"selectedColumns":["MEMO"]}')
+            (root/'reader-options.json').write_text('{"selectedColumns":["CalcPrijs","MEMO"]}')
             output=root/'export.json'
-            row={'revision_closed':'0','out_of_wip':'0','is_project_map':'1','extra_MEMO':'notitie'}
+            row={'revision_closed':'0','out_of_wip':'0','is_project_map':'1','extra_MEMO':'notitie','extra_CalcPrijs':'82208.30'}
             with patch('sys.argv',['reader.py','--worker','--mode','portal','--config',str(config),'--output',str(output)]),patch('reader.read',return_value=([row],False)):
                 reader.main()
             exported=json.loads(output.read_text())
-            self.assertEqual(exported['projects'][0]['extra_fields'],{'MEMO':'notitie'})
+            self.assertEqual(exported['projects'][0]['extra_fields'],{'CalcPrijs':'82208.30','MEMO':'notitie'})
             self.assertNotIn('extra_MEMO',exported['projects'][0])
 
 
@@ -353,3 +357,4 @@ class ReaderTests(unittest.TestCase):
         self.assertIsNone(reader.project_filter({'statusCodes':[],'outOfWip':'any'}))
 
 if __name__ == '__main__': unittest.main()
+

@@ -4,7 +4,13 @@
 
 De openbare [Plenion FAQ](https://www.plenion.be/faq) verwijst voor technische integratiedetails naar Plenion/support. Er is bij deze implementatie geen openbare, volledige HFSQL-datadictionary gevonden. De catalogus is gebaseerd op de PROJ-kolommen die bij de bestaande installatie zijn opgevraagd. De Nederlandse labels zijn werkbeschrijvingen, geen bevestiging van de exacte boekhoudkundige betekenis.
 
-`hfsql-columns.json` bevat 31 optionele PROJ-kolommen: relaties, adres, referenties, facturatie, planning en notities. Portal en reader hebben dezelfde allowlist. Nieuwe ondersteunde velden moeten in beide catalogi worden toegevoegd en getest. Geen vrije SQL, `SELECT *` voor projectinhoud, wachtwoorden of personeelsgegevens. De 24 bestaande velden blijven verplicht, zodat status, relaties, versies en datums niet verdwijnen. `WERK` blijft alleen de bestaande statuslookup leveren.
+`hfsql-columns.json` bevat de optionele PROJ-kolommen: relaties, adres, referenties, offertes, facturatie, planning en notities. Portal en reader hebben dezelfde allowlist. Nieuwe ondersteunde velden moeten in beide catalogi worden toegevoegd en getest. Geen vrije SQL, `SELECT *` voor projectinhoud, wachtwoorden of personeelsgegevens. De 24 bestaande velden blijven verplicht, zodat status, relaties, versies en datums niet verdwijnen. `WERK` blijft alleen de bestaande statuslookup leveren.
+
+## Prijs calculatie project (reader 3.12)
+
+`CalcPrijs` is beschikbaar onder Offertes als ‘Prijs calculatie project’. De reader leest `PROJ.CalcPrijs` als brontekst of null voor ieder geselecteerd project en gekoppeld document. Portal gebruikt uitsluitend het bedrag op de actuele offerte zelf voor de offertewaarde exclusief btw; projectmapbedragen en afgesloten versies worden niet bijgeteld. Er wordt geen offertetotaal uit artikellijnen berekend.
+
+Werk eerst de reader bij (inclusief `hfsql-columns.json` in de Dockerimage en het losse `sync.py`), publiceer de bijbehorende Portal-wijziging en vink daarna het veld aan onder Tools → Middleware → Q-box → Extra exportgegevens → Offertes voor elk gewenst bedrijf. Sla op en voer een volledige sync uit. Een oudere image kent het veld niet en stopt de export wanneer het al geselecteerd is; voer de readerupdate dus eerst uit.
 
 De Q-box vraagt dagelijks via `SELECT * FROM PROJ WHERE 1=0` uitsluitend kolommetadata op. Er worden daarbij geen records gelezen. De aanwezige namen worden met de bedrijfskey gemeld; alleen aanwezige én ondersteunde kolommen zijn selecteerbaar. De selectie geldt voor alle records in de bestaande export: hoofdprojecten en hun gekoppelde documenten. De bestaande WHERE-clausule en bedrijfsfilters blijven ongewijzigd.
 
@@ -69,3 +75,4 @@ De reader meldt nu naast code en label de `WERK.WECLEUNIK` als `id`. Middleware 
 Bestaande codefilters blijven werken. Zodra reader 3.7 de ID-lijst heeft gemeld, zet de middleware bij opnieuw opslaan de geselecteerde codes om naar de bijbehorende ID’s (alle ID’s bij een gedeelde code). Onbekende codes blijven zichtbaar voor expliciete correctie. Oudere readers mogen geen ID-filter ophalen of opslaan. Werk Portal API/web bij, installeer de volledige reader 3.7, voer `sudo ./plenion.sh statuses` en daarna `sudo ./plenion.sh sync` uit en sla de gewenste middlewareselectie opnieuw op. Een volgende sync past deze selectie toe.
 
 Portal bewaart de ontvangen verplichte status-ID ook als `sourceExtraFields.STAT`. De statuskeuze in Projecten gebruikt deze ID samen met het bedrijf. Bij een specifieke statuskeuze wordt de standaardfase ‘In uitvoering’ opgeheven, zodat ook bijvoorbeeld status 02 getoond kan worden. Bestaande projecten krijgen de ID bij de volgende import. Alleen hoofdprojecten uit de bestaande dossierselectie komen in dit overzicht; status 02 uitsluitend op een gekoppelde offerte wijzigt de status van het hoofdproject niet.
+

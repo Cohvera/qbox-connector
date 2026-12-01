@@ -85,6 +85,11 @@
     "group": "Referenties"
   },
   {
+    "source": "CalcPrijs",
+    "label": "Prijs calculatie project",
+    "group": "Offertes"
+  },
+  {
     "source": "FAK_Referentie",
     "label": "Factuurreferentie",
     "group": "Facturatie"
@@ -165,3 +170,4 @@
     "group": "Referenties"
   }
 ]
+
