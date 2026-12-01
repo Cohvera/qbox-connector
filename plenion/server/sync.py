@@ -26,7 +26,7 @@ CONFIG = ROOT / 'data' / 'upload.json'
 DEFAULT_PORTAL_URL = 'https://portal.cohvera.be'
 ENDPOINT = '/api/integrations/qbox/plenion/reader-projects'
 STATUS_ENDPOINT = '/api/integrations/qbox/reader-status'
-READER_VERSION = '3.11'
+READER_VERSION = '3.12'
 RUN_HEADER = 'X-Qbox-Run-Id'
 STATUS_PHASES = ('started', 'read_ok', 'configuration_failed', 'read_failed', 'upload_failed', 'success', 'command_poll_failed')
 DIAGNOSTIC_STEPS = ('local_configuration', 'hfsql_schema', 'hfsql_statuses', 'portal_configuration',
@@ -782,3 +782,4 @@ if __name__ == '__main__':
         # Do not print raw native/network exceptions: they may contain credentials or response data.
         print('Synchronisatie/configuratie mislukt. Controleer de instellingen en de voorgaande readeruitvoer; vorige import blijft behouden.', file=sys.stderr)
         sys.exit(1)
+
