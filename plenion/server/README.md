@@ -394,7 +394,7 @@ zijn. De opdracht portal maakt alleen het bestand. Voor automatische upload zie 
 
 ## Voertuigen uit RESOURCE meesturen
 
-De onderstaande voertuigfunctionaliteit is lokaal gebouwd en getest in reader 3.12.3. De broncode van de voertuigreader moet nog afzonderlijk naar GitHub worden gepubliceerd. Gebruik het lokaal gebouwde readerpakket voor deze functie zolang de code-update nog niet is gepubliceerd.
+De onderstaande voertuigfunctionaliteit is opgenomen in reader 3.12.3. Bouw het installatiepakket vanuit deze repository. De selectie van de actuele 19 Warco-voertuigen moet nog worden gevalideerd tegen Plenion.
 
 Maak op de reader als `loxberry` het bestand `data/vehicle-options.json`. Neem de filterkolom en code over die in HFSQL de voertuigrecords aanduiden. Gebruik voor een numerieke code een JSON-getal. `Restype`, `Soort` en `Voertuig` zijn beschikbare filterkolommen. Gebruik `omschr` als de nummerplaat in de omschrijving staat, bijvoorbeeld `Bestelwagen 1-ABC-123`. De reader houdt de volledige omschrijving bij en haalt de plaat eruit. Voor een afzonderlijk nummerplaatveld kies je `Rescode` of `ExternalCode`.
 

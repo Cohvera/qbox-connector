@@ -106,6 +106,115 @@ def columns_query(table):
         raise ValueError('Geef een eenvoudige tabelnaam op, bijvoorbeeld BSRT.')
     return f'SELECT * FROM {table} WHERE 1=0'
 
+VEHICLE_FIELDS = ('source_id', 'plate', 'name', 'next_inspection')
+VEHICLE_LIMIT = 200
+RESOURCE_CODE_LIMIT = 20000
+PLATE_IN_DESCRIPTION = re.compile(
+    r'(?<![A-Z0-9])(?:([0-9A-Z])[ -]*([A-Z]{3})[ -]*([0-9]{3})'
+    r'|([A-Z]{3})[ -]*([0-9]{3})|([0-9]{3})[ -]*([A-Z]{3}))(?![A-Z0-9])'
+)
+
+
+def plate_from_description(description):
+    matches = {
+        '-'.join(part for part in match.groups() if part)
+        for match in PLATE_IN_DESCRIPTION.finditer(description.upper())
+    }
+    if len(matches) != 1:
+        raise ValueError('De voertuigomschrijving moet één herkenbare nummerplaat bevatten.')
+    return matches.pop()
+
+
+def vehicle_query(selection, codes=None):
+    if not isinstance(selection, dict):
+        raise ValueError('Ongeldige voertuigselectie.')
+    column = selection.get('filterColumn')
+    value = selection.get('filterValue')
+    if (column, value) == ('Rescode', 'digits'):
+        if not codes or any(not re.fullmatch(r'[0-9]{1,30}', code) for code in codes):
+            raise ValueError('Ongeldige selectie van numerieke Rescodes.')
+        literals = ', '.join(f"'{code}'" for code in codes)
+        condition = f'Rescode IN ({literals})'
+    else:
+        if column not in ('Restype', 'Soort', 'Voertuig'):
+            raise ValueError('Kies Rescode met digits of geef een voertuigcode op bij Restype, Soort of Voertuig.')
+        if type(value) is int and 0 <= value <= 2147483647:
+            literal = str(value)
+        elif isinstance(value, str) and re.fullmatch(r'[A-Za-z0-9_-][A-Za-z0-9_ -]{0,29}', value):
+            literal = f"'{value}'"
+        else:
+            raise ValueError('Ongeldige voertuigcode.')
+        condition = f'{column} = {literal}'
+    plate = selection.get('plateColumn', 'Rescode')
+    if plate not in ('Rescode', 'ExternalCode', 'omschr'):
+        raise ValueError('Kies Rescode, ExternalCode of omschr als nummerplaatveld.')
+    plate_field = 'omschr AS NummerplaatBron' if plate == 'omschr' else plate
+    return (f'SELECT IDResource, {plate_field}, omschr, DatumVolgendeKeuring FROM RESOURCE '
+            f'WHERE {condition} ORDER BY IDResource')
+
+
+def read_vehicles(config, selection):
+    codes = None
+    if isinstance(selection, dict) and (selection.get('filterColumn'), selection.get('filterValue')) == ('Rescode', 'digits'):
+        resources, truncated = read(config, RESOURCE_CODE_LIMIT, 'resource_codes')
+        if truncated:
+            raise ValueError('Het overzicht van resourcecodes is onvolledig.')
+        codes = sorted({row['code'] for row in resources if re.fullmatch(r'[0-9]{1,30}', row['code'] or '')})
+        if not codes:
+            return []
+        if len(codes) > VEHICLE_LIMIT:
+            raise ValueError('Voertuigselectie bevat meer dan 200 codes.')
+    rows, truncated = read(config, VEHICLE_LIMIT, 'vehicles', options=selection, vehicle_codes=codes)
+    if truncated:
+        raise ValueError('Voertuigselectie bevat meer dan 200 rijen.')
+    vehicles = []
+    seen = set()
+    for row in rows:
+        source_id = row['source_id']
+        plate = row['plate']
+        name = row['name'] or ''
+        due = row['next_inspection'] or ''
+        if not source_id or len(source_id) > 100 or source_id in seen or '\0' in source_id:
+            raise ValueError('Voertuig-ID ontbreekt of komt meer dan één keer voor.')
+        if selection.get('plateColumn') == 'omschr':
+            try:
+                plate = plate_from_description(name)
+            except ValueError:
+                plate = ''
+        if (plate is None or (not plate and selection.get('plateColumn') != 'omschr')
+                or len(plate) > 30 or len(name) > 150 or '\0' in plate or '\0' in name):
+            raise ValueError('Een voertuig heeft ongeldige tekstvelden.')
+        if due in ('00000000', '0000-00-00'):
+            due = ''
+        if re.fullmatch(r'[0-9]{8}', due):
+            due = f'{due[:4]}-{due[4:6]}-{due[6:]}'
+        if due:
+            if not re.fullmatch(r'[0-9]{4}-[0-9]{2}-[0-9]{2}', due):
+                raise ValueError('Ongeldige volgende keuringsdatum.')
+            try:
+                datetime.strptime(due, '%Y-%m-%d')
+            except ValueError:
+                raise ValueError('Ongeldige volgende keuringsdatum.') from None
+        seen.add(source_id)
+        vehicles.append(dict(source_id=source_id, plate=plate, name=name, next_inspection=due))
+    return vehicles
+
+
+def export_optional_vehicles(config_path):
+    if not (config_path.parent / 'vehicle-options.json').exists():
+        return None
+    try:
+        with tempfile.TemporaryDirectory() as directory:
+            output = Path(directory) / 'vehicles.json'
+            subprocess.run([sys.executable, __file__, '--worker', '--mode', 'vehicles',
+                            '--config', str(config_path), '--output', str(output)],
+                           check=True, timeout=30)
+            return json.loads(output.read_text())
+    except (subprocess.SubprocessError, OSError, ValueError):
+        print('Voertuigenexport mislukt. Controleer de voertuigselectie en de HFSQL-leesrechten.',
+              file=sys.stderr, flush=True)
+        return None
+
 
 def normalize_column_name(value):
     """Remove HFSQL metadata padding, preserving invalid embedded characters."""
@@ -256,12 +365,13 @@ def version_info(lib, connection):
     return versions
 
 
-def read(config, limit, mode="projects", status_column=None, table="PROJ", options=None):
-    if mode not in ("projects", "databases", "tables", "columns", "audit", "statuses", "portal", "version"):
+def read(config, limit, mode="projects", status_column=None, table="PROJ", options=None, vehicle_codes=None):
+    if mode not in ("projects", "databases", "tables", "columns", "audit", "statuses", "portal", "version", "vehicles", "resource_codes"):
         raise ValueError("Onbekende leesmodus.")
     portal_query, portal_names, _ = portal_selection(options or {})
     audit_query = status_query(status_column) if mode == 'audit' else None
     metadata_query = columns_query(table) if mode == 'columns' else None
+    vehicles_query = vehicle_query(options, vehicle_codes) if mode == 'vehicles' else None
     if mode != 'columns' and table != 'PROJ':
         raise ValueError('Tabelkeuze is alleen beschikbaar voor kolommetadata.')
     if mode != "databases" and not config.get("database", "").strip():
@@ -309,10 +419,16 @@ def read(config, limit, mode="projects", status_column=None, table="PROJ", optio
         print('Stap 6: leesopdracht voorbereiden...', flush=True)
         check(lib, lib.SQLAllocHandle(3, dbc, C.byref(stmt)), 'Query aanmaken', 2, dbc)
         names = FIELDS
-        if mode in ('projects', 'audit', 'columns', 'statuses', 'portal'):
+        if mode in ('projects', 'audit', 'columns', 'statuses', 'portal', 'vehicles', 'resource_codes'):
             print('Stap 7: leesquery uitvoeren...', flush=True)
             query = portal_query if mode == 'portal' else STATUSES_QUERY if mode == 'statuses' else (metadata_query if mode == 'columns' else (audit_query or QUERY))
-            check(lib, lib.SQLExecDirect(stmt, query.encode(), -3), 'Projecten lezen', 3, stmt)
+            if mode == 'vehicles':
+                query = vehicles_query
+                names = VEHICLE_FIELDS
+            elif mode == 'resource_codes':
+                query = 'SELECT Rescode FROM RESOURCE'
+                names = ('code',)
+            check(lib, lib.SQLExecDirect(stmt, query.encode(), -3), 'Voertuigen lezen' if mode in ('vehicles', 'resource_codes') else 'Projecten lezen', 3, stmt)
             if mode == 'columns':
                 return describe_columns(lib, stmt, config.get('encoding', 'utf-8')), False
             if mode == 'portal':
@@ -332,8 +448,8 @@ def read(config, limit, mode="projects", status_column=None, table="PROJ", optio
             check(lib, code, 'Databaseoverzicht (mogelijk niet ondersteund)' if mode == 'databases' else 'Tabellen opvragen', 3, stmt)
         count = C.c_short()
         check(lib, lib.SQLNumResultCols(stmt, C.byref(count)), 'Kolommen lezen', 3, stmt)
-        if count.value < len(names) or (mode in ('projects', 'audit', 'statuses', 'portal') and count.value != len(names)):
-            raise ValueError('De projectquery levert onverwachte kolommen op.')
+        if count.value < len(names) or (mode in ('projects', 'audit', 'statuses', 'portal', 'vehicles', 'resource_codes') and count.value != len(names)):
+            raise ValueError('De leesquery levert onverwachte kolommen op.')
         print('Stap 8: resultaat ophalen...', flush=True)
         rows, total = [], 0
         while True:
@@ -394,7 +510,7 @@ def save(path, payload):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--check', action='store_true')
-    parser.add_argument('--mode', choices=('projects', 'databases', 'tables', 'columns', 'audit', 'statuses', 'portal', 'version'), default='projects')
+    parser.add_argument('--mode', choices=('projects', 'databases', 'tables', 'columns', 'audit', 'statuses', 'portal', 'version', 'vehicles'), default='projects')
     parser.add_argument('--worker', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--config', default='/data/connection.json')
     parser.add_argument('--output')
@@ -422,9 +538,10 @@ def main():
     # Supervise a separate process: a native driver can block Python signal handlers.
     if not args.worker:
         try:
-            result = subprocess.run([sys.executable, __file__, '--worker', *sys.argv[1:]], timeout=90)
+            timeout = 120 if args.mode == 'portal' else 90
+            result = subprocess.run([sys.executable, __file__, '--worker', *sys.argv[1:]], timeout=timeout)
         except subprocess.TimeoutExpired:
-            raise RuntimeError('Geen resultaat binnen 90 seconden; reader gestopt. Vorig bestand blijft bewaard.')
+            raise RuntimeError(f'Geen resultaat binnen {timeout} seconden; reader gestopt. Vorig bestand blijft bewaard.')
         raise SystemExit(result.returncode)
     if args.check:
         driver_check()
@@ -446,6 +563,20 @@ def main():
         for column in columns:
             print(column['name'])
         return
+    if args.mode == 'vehicles':
+        config_path = Path(args.config)
+        options_path = config_path.parent / 'vehicle-options.json'
+        if not options_path.exists():
+            raise ValueError('Stel eerst data/vehicle-options.json in.')
+        vehicles = read_vehicles(config, json.loads(options_path.read_text()))
+        if args.output:
+            save(Path(args.output), vehicles)
+        else:
+            print('Nummerplaat | Omschrijving | Volgende keuring')
+            for vehicle in vehicles:
+                print(' | '.join(json.dumps(vehicle[field], ensure_ascii=False) for field in ('plate', 'name', 'next_inspection')))
+        print(f'OK: {len(vehicles)} voertuigen gelezen.', flush=True)
+        return
     if args.mode == 'portal':
         output = Path(args.output or '/data/portal-projects.json')
         if output.resolve() in {Path(args.config).resolve(), (Path(args.config).parent / 'projects.json').resolve()}:
@@ -464,10 +595,14 @@ def main():
             for field in ('revision_closed', 'out_of_wip', 'is_project_map'):
                 if row[field] not in ('0', '1'):
                     raise ValueError(f'Onbekende vinkjeswaarde voor {field}; export gestopt, vorig bestand blijft bewaard.')
-        save(output, {'schema_version': 3, 'source': 'plenion_reader_projects',
-                      'selection': project_filter(options.get('projectFilter')), 'config_revision': options.get('revision'),
-                      'fetched_at': datetime.now(timezone.utc).isoformat(),
-                      'count': len(rows), 'truncated': False, 'projects': rows})
+        payload = {'schema_version': 3, 'source': 'plenion_reader_projects',
+                   'selection': project_filter(options.get('projectFilter')), 'config_revision': options.get('revision'),
+                   'fetched_at': datetime.now(timezone.utc).isoformat(),
+                   'count': len(rows), 'truncated': False, 'projects': rows}
+        vehicles = export_optional_vehicles(Path(args.config))
+        if vehicles is not None:
+            payload['vehicles'] = vehicles
+        save(output, payload)
         print(f'OK: {len(rows)} projectrecords met bronstatus opgeslagen in {output}.')
         return
     if args.mode == 'statuses':

@@ -7,6 +7,45 @@ from unittest.mock import patch
 import reader
 
 class ReaderTests(unittest.TestCase):
+    def test_numeric_rescodes_select_vehicles_even_without_a_plate_in_the_description(self):
+        selection = {'filterColumn': 'Rescode', 'filterValue': 'digits', 'plateColumn': 'omschr'}
+        codes = [{'code': '0012'}, {'code': '34'}, {'code': 'EMP5'}, {'code': ''}, {'code': None}]
+        vehicles = [dict(source_id='9', plate='', name='Bestelwagen', next_inspection='')]
+        with patch('reader.read', side_effect=[(codes, False), (vehicles, False)]) as read:
+            self.assertEqual(reader.read_vehicles({}, selection), vehicles)
+            self.assertEqual(read.call_args_list[0].args, ({}, reader.RESOURCE_CODE_LIMIT, 'resource_codes'))
+            self.assertEqual(read.call_args.kwargs['vehicle_codes'], ['0012', '34'])
+        self.assertIn("WHERE Rescode IN ('0012', '34')", reader.vehicle_query(selection, ['0012', '34']))
+
+    def test_vehicle_plate_can_be_read_from_a_description(self):
+        selection = {'filterColumn': 'Restype', 'filterValue': 2, 'plateColumn': 'omschr'}
+        self.assertIn('omschr AS NummerplaatBron', reader.vehicle_query(selection))
+        name = 'Bestelwagen 1-ABC-123'
+        row = dict(source_id='1', plate=name, name=name, next_inspection='')
+        with patch('reader.read', return_value=([row], False)):
+            self.assertEqual(reader.read_vehicles({}, selection), [{**row, 'plate': '1-ABC-123'}])
+        self.assertEqual(reader.plate_from_description('Aanhangwagen QDEF456'), 'Q-DEF-456')
+        self.assertEqual(reader.plate_from_description('1 ABC 123 / 1ABC123'), '1-ABC-123')
+        with self.assertRaises(ValueError):
+            reader.plate_from_description('1-ABC-123 of 2-DEF-456')
+        with self.assertRaises(ValueError):
+            reader.plate_from_description('Bestelwagen zonder plaat')
+
+    def test_vehicle_reader_selects_only_confirmed_resources_and_normalizes_date(self):
+        selection = {'filterColumn': 'Restype', 'filterValue': 2, 'plateColumn': 'Rescode'}
+        self.assertEqual(reader.vehicle_query(selection),
+                         'SELECT IDResource, Rescode, omschr, DatumVolgendeKeuring FROM RESOURCE WHERE Restype = 2 ORDER BY IDResource')
+        with self.assertRaises(ValueError):
+            reader.vehicle_query({**selection, 'filterValue': "' OR 1=1"})
+        with self.assertRaises(ValueError):
+            reader.vehicle_query({**selection, 'plateColumn': 'APP_Paswoord'})
+        row = dict(source_id='1', plate='1-TEST-001', name='Voorbeeldwagen', next_inspection='20271207')
+        with patch('reader.read', return_value=([row], False)):
+            self.assertEqual(reader.read_vehicles({}, selection), [{**row, 'next_inspection': '2027-12-07'}])
+        with patch('reader.read', return_value=([row], True)):
+            with self.assertRaises(ValueError):
+                reader.read_vehicles({}, selection)
+
     def test_connection_values_cannot_inject_attributes(self):
         self.assertEqual(reader.attr('normal-value'), 'normal-value')
         with self.assertRaises(ValueError): reader.attr('a};PWD=other')

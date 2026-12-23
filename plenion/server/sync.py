@@ -26,7 +26,7 @@ CONFIG = ROOT / 'data' / 'upload.json'
 DEFAULT_PORTAL_URL = 'https://portal.cohvera.be'
 ENDPOINT = '/api/integrations/qbox/plenion/reader-projects'
 STATUS_ENDPOINT = '/api/integrations/qbox/reader-status'
-READER_VERSION = '3.12'
+READER_VERSION = '3.12.3'
 RUN_HEADER = 'X-Qbox-Run-Id'
 STATUS_PHASES = ('started', 'read_ok', 'configuration_failed', 'read_failed', 'upload_failed', 'success', 'command_poll_failed')
 DIAGNOSTIC_STEPS = ('local_configuration', 'hfsql_schema', 'hfsql_statuses', 'portal_configuration',
@@ -39,7 +39,7 @@ READER_ERRORS = {
     'Unable to find image': 'docker_image_missing',
     'Geen volledig PRS-statusoverzicht': 'incomplete_status_catalog',
     'Ontbrekende of dubbele status-ID': 'invalid_status_catalog',
-    'Geen resultaat binnen 90 seconden': 'hfsql_reader_timeout',
+    'Geen resultaat binnen ': 'hfsql_reader_timeout',
     'Kies eerst een database': 'database_missing',
     'Portaalexport afgekapt': 'export_row_limit',
     'groter dan 20 MB': 'export_size_limit',
@@ -489,8 +489,11 @@ def fetch_reader_options(config, applied_revision=None, diagnostic=None):
     if diagnostic:
         diagnostic.step('configuration_validation')
     from reader import portal_selection, project_filter
-    _, _, chosen = portal_selection(options)
-    selection = project_filter(options.get('projectFilter'))
+    try:
+        _, _, chosen = portal_selection(options)
+        selection = project_filter(options.get('projectFilter'))
+    except ValueError as error:
+        raise SyncConfigurationError('ValueError', str(error)) from None
     if selection:
         missing_codes = sorted(set(selection['statusCodes']) - {s['code'] for s in statuses})
         missing_ids = sorted(set(selection.get('statusIds', [])) - {s.get('id') for s in statuses})
@@ -499,14 +502,15 @@ def fetch_reader_options(config, applied_revision=None, diagnostic=None):
                 diagnostic.report['steps'][-1].update(missingStatusCodes=missing_codes, missingStatusIds=missing_ids)
             raise SyncConfigurationError('status_not_in_hfsql', 'Geselecteerde status ontbreekt in Plenion; controleer de statusselectie in Portal.')
     if type(options.get('revision')) is not int or options['revision'] < 0:
-        raise ValueError('Ongeldige configuratieversie van Portal.')
+        raise SyncConfigurationError('ValueError', 'Ongeldige configuratieversie van Portal.')
     available = {c.lower() for c in schema['columns']}
-    if any(c.lower() not in available for c in chosen):
-        raise ValueError('Geselecteerde HFSQL-kolom ontbreekt; export gestopt.')
+    missing_columns = [c for c in chosen if c.lower() not in available]
+    if missing_columns:
+        raise SyncConfigurationError('unknown_column', 'Geselecteerde kolommen ontbreken in HFSQL: ' + ', '.join(missing_columns))
     if selection and selection.get('relationshipType'):
         column = 'idprospect' if selection['relationshipType'] == 'prospect' else 'klcleunik'
         if column not in available:
-            raise ValueError('Prospect- of klantnummerveld ontbreekt in PROJ; export gestopt.')
+            raise SyncConfigurationError('unknown_column', 'Prospect- of klantnummerveld ontbreekt in PROJ.')
     # Always carry available relationship numbers for the Projects overview filter.
     chosen = sorted(set(chosen) | {c for c in ('IDProsPect', 'KLCLEUNIK') if c.lower() in available})
     # Docker uses the connection-file owner, even when this process runs as root.
@@ -559,6 +563,8 @@ def sync(run_id=None):
             report_status(config, run_id, 'success', record_count=record_count, diagnostic=diagnostic.telemetry())
             print(f'Cohvera bevestigt {result.get("count", 0)} projecten en '
                   f'{result.get("documentCount", 0)} onderliggende records voor {result.get("companyCode", "onbekend")}.', flush=True)
+            if type(result.get('vehicleCount')) is int:
+                print(f'Cohvera bevestigt {result["vehicleCount"]} voertuigen.', flush=True)
         except Exception as error:
             diagnostic.finish(error)
             if config is not None:
