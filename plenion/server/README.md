@@ -6,7 +6,33 @@ Dit is een kleine zelfstandige lezer voor de Q-box. Hij haalt projectrecords uit
 Plenion/HFSQL-server:4900 → Q-box: reader → data/projects.json
 ```
 
-De server die je invult bepaalt welke gegevens je krijgt. `192.168.10.90:4900` is vanaf de Q-box bereikbaar bij de eerder onderzochte Tomme-installatie. Voor een nieuwe configuratie moet je zelf het serveradres van het betreffende bedrijf invullen. Of dit de juiste Plenion-database bevat, moet nog worden bevestigd met je account. `192.168.10.228:4900` is de eerder gevonden Synology-reader. Een verbinding met de Synology-reader blijft de gegevens van die reader gebruiken; dit script maakt een dagelijkse kopie niet actueler.
+De server die je invult bepaalt welke gegevens je krijgt. Voor Warco is de ingestelde database `data_Warco` op de HFSQL-replica. De productie-HFSQL is eerder geïdentificeerd als `192.168.16.7`; het replica-adres `192.168.16.39` is historisch en is later gewijzigd. Controleer het actuele adres in de lokale readerconfiguratie. De Tomme-installatie gebruikt volgens de controle van 14 december 2026 de [DataHub-connector](../../docs/INSTALLATIE.md). Eerder onderzochte directe Tomme-adressen waren `192.168.10.90:4900` en de Synology-reader op `192.168.10.228:4900`. De uploadfrequentie bepaalt hoe vaak Portal de gekozen bron leest; de actualiteit van de replicatie of backup bepaalt de inhoud van die bron.
+
+## Bestanden, services en controles
+
+| Bestand, relatief aan de readermap | Functie |
+| --- | --- |
+| `data/connection.json` | HFSQL-host, poort, database, gebruiker, wachtwoord en tekstcodering. |
+| `data/upload.json` | HTTPS-adres van Portal, bedrijfssleutel en optioneel ZeroTier-adres van de Portal-server. |
+| `data/vehicle-options.json` | Optionele selectie van voertuigen uit RESOURCE. |
+| `data/reader-options.json` | Laatst ontvangen en gevalideerde project- en kolomselectie uit Portal. |
+| `data/applied-reader-options.json` | Revisie van de laatst geslaagde import. |
+| `data/hfsql-schema.json` en `data/project-statuses.json` | Gemelde PROJ-kolommen en PRS-statussen; statuslijst wordt bij iedere sync opgehaald. |
+| `data/portal-projects.json` | Laatste volledige lokale portaalexport. |
+| `data/last-sync.json` en `data/last-sync-failure.json` | Lokale diagnose van de laatste poging en laatste fout. |
+
+`cohvera-reader-sync.timer` plant de projectimport per kwartier. `cohvera-reader-command.timer` controleert iedere 30 seconden of Portal een sync heeft aangevraagd. `cohvera-hfsql-version-check.timer` is een afzonderlijke, optionele dagelijkse versiecontrole. Controleer de werkelijke installatiemap met:
+
+```sh
+systemctl show cohvera-reader-sync.service -p LoadState -p WorkingDirectory
+systemctl list-timers 'cohvera-reader*' --all --no-pager
+```
+
+In de zo gevonden readermap kun je het actuele HFSQL-doel controleren zonder het wachtwoord of de importsleutel af te drukken:
+
+```sh
+sudo python3 -c 'import json; c=json.load(open("data/connection.json")); print({k:c.get(k) for k in ("host","port","database","user","encoding")})'
+```
 
 ## 1. Op je Mac: overzetten
 
@@ -91,7 +117,7 @@ op poort 4900 niet kan lezen:
 powershell.exe -NoProfile -NonInteractive -File .\probe_hfsql_windows.ps1
 ```
 
-Op de Docker-host `192.168.16.39` lees je het geïnstalleerde pakket uit de
+Op de Docker-host (eerder `192.168.16.39`; controleer het actuele adres) lees je het geïnstalleerde pakket uit de
 actieve HFSQL-container. Zet `probe_hfsql_docker.py` en
 `maintain_hfsql_replica.py` in dezelfde map. Neem de container die `data_Warco`
 op poort 4900 serveert:
@@ -124,7 +150,7 @@ Bewaar de WARCO-configuratie als
 `/opt/loxberry/plenion-reader/data/hfsql-maintenance.json`. Gebruik een bestand
 met rechten `600`, leesbaar voor `loxberry`. De controle gebruikt de SSH-toegang
 van dat account en moet zonder interactieve aanmelding beide hosts kunnen bereiken.
-Voer vanuit het uitgepakte installatiepakket op de Qbox eerst één controle uit:
+Gebruik hiervoor de volledige qbox-connector-checkout op de Qbox of kopieer de genoemde scripts afzonderlijk. Het zelfstandige readerarchief bevat de onderhoudsscripts en systemd-units niet. Voer vanuit de checkout eerst één controle uit:
 
 ```sh
 sudo install -m 0755 scripts/maintain_hfsql_replica.py /opt/loxberry/plenion-reader/maintain_hfsql_replica.py
@@ -132,7 +158,7 @@ cd /opt/loxberry/plenion-reader
 sudo -u loxberry python3 maintain_hfsql_replica.py --config data/hfsql-maintenance.json
 ```
 
-Zodra beide buildnummers kloppen, voer vanuit het uitgepakte pakket op de Qbox uit:
+Zodra beide buildnummers kloppen, voer vanuit dezelfde checkout op de Qbox uit:
 
 ```sh
 sudo install -m 0644 scripts/systemd/cohvera-hfsql-version-check.service \
@@ -166,8 +192,8 @@ vraagt `scripts/hfsql_engine_version.wl` de engineversie op via
 `HInfoServer(..., hInfoVI)`. Gebruik dit bronbestand als initialisatiecode van
 een WINDEV-project zonder analyse of startvenster. Bouw een uitvoerbaar bestand
 voor de machine waarop de controle draait en installeer het met de bijhorende
-WINDEV-runtime. Die machine moet beide HFSQL-servers kunnen bereiken. Het
-Qbox-installatiepakket bevat de broncode en de Python-wrapper, dus het native
+WINDEV-runtime. Die machine moet beide HFSQL-servers kunnen bereiken. De
+qbox-connector-checkout bevat de broncode en de Python-wrapper. Het native
 uitvoerbare bestand moet nog met WINDEV worden gebouwd.
 
 Vanuit de checkout kan `scripts/maintain_hfsql_replica.py --config <bestand>` de
@@ -191,10 +217,12 @@ SHA-256-digest, en `replicaUpdate` als argumentenlijst voor de bestaande
 deploymentprocedure op de replicahost. Neem `{image}` eenmaal op als apart
 argument. Die procedure moet de replica-opslag en replicatieconfiguratie
 bewaren en een herstelpad bieden bij een mislukte deploy. Voor WARCO is het
-uitleesdoel van die replica `192.168.16.39:4900 / data_Warco`. Gebruik productie
+uitleesdoel van die replica de actuele replica op poort 4900 met database `data_Warco`. Gebruik productie
 uitsluitend als versiebron. Na de update controleert het script opnieuw de
 replica-engineversie. Controleer de voortgang van de continue replicatie in
 HFSQL Control Center voordat je een Portal-sync start.
+
+Controleer bij achterlopende data ook de replicatiestatus, het doeladres en eventuele replicatiefouten in HFSQL Control Center op productie. In november 2026 waren de statussen op de Warco-replica achterhaald terwijl productie nieuwe omschrijvingen had. Een geslaagde readerexport kan in die situatie nog oude waarden bevatten. Vergelijk na herstel één gewijzigde status uit WERK of een actuele projectfiche tussen productie en de replica, en voer daarna de Portal-sync uit. De exacte acties voor een automatische replica-update zijn afhankelijk van de uitgerolde HFSQL-versie en deploymentprocedure; een geslaagde automatische engine-update is nog niet bevestigd.
 
 ## 3. Resultaat bekijken
 
@@ -272,7 +300,10 @@ Bronnen: [officiële Linux-ODBC-documentatie](https://doc.pcsoft.fr/fr-FR/?90001
 - `Connection refused`/timeout: controleer het serveradres en of de Q-box die server op poort 4900 kan bereiken. Dit staat los van de verbinding van je Mac naar de Q-box.
 - `Aanmelden bij HFSQL mislukt`: de poort is bereikbaar; controleer HFSQL-databasenaam, login en servercompatibiliteit. Alleen de foutcodes worden getoond, zodat driverdiagnostiek geen wachtwoord lekt.
 - `Projecten lezen mislukt`: controleer of deze database `PROJ` en de zes opgegeven velden bevat en de gebruiker leesrechten heeft.
-- Melding na 90 seconden: de reader is door het begeleidende proces gestopt; het vorige resultaat is behouden.
+- Melding na 90 seconden (120 seconden voor de gecombineerde portaalexport): de reader is door het begeleidende proces gestopt; het vorige resultaat is behouden.
+- `configuration_validation` / `ValueError`: vergelijk de geselecteerde Portal-velden met de gemelde PROJ-kolommen én met `hfsql-columns.json` in beide repositories. Reader 3.12.3 bevat ook `CalcPrijs` en meldt concretere configuratiefouten. Werk zowel het hostscript als de Docker-image bij.
+- Bij een ontbrekende route of een gewijzigd replica-IP: controleer het ingestelde HFSQL-doel, `ip route get REPLICA_IP` en `nc -vz -w 3 REPLICA_IP 4900` vanaf de Qbox. Een geslaagde TCP-test bevestigt bereikbaarheid van de poort; voer vervolgens `sudo ./plenion.sh test` uit om de databaseaanmelding en leesrechten te testen.
+- Een verkeerd tijdstip op de Qbox kan een nieuwe bronstand ongeldig maken. Controleer `date -Is` en `timedatectl status`; activeer indien nodig NTP met `sudo timedatectl set-ntp true` en wacht op een gesynchroniseerde klok.
 - Tekstcoderingsfout: stel de juiste broncodering in met `./plenion.sh encoding`; controleer ook de volledige export en niet alleen de eerste vijf records.
 
 Deze eerste versie accepteert geen puntkomma in verbindingswaarden (ook niet in het wachtwoord); de configuratie meldt dat expliciet.
@@ -287,16 +318,24 @@ Lokaal getest op 13 oktober 2026: officiële ZIP gedownload en hash gecontroleer
 
 Praktijktest op 18 oktober 2026: de beheerder bevestigde aanmelden, een test met vijf records en een volledige export zonder afkapping op een fysieke x86-64-Q-box met HFSQL 28 en driver 31. Dit vereiste het weglaten van de vooraf ingestelde alleen-lezenoptie en `encoding: cp1252` voor de opgehaalde tekst. Deze controle bevestigt het lezen naar lokaal JSON; vergelijking van accenten met de bron en integratie met Portal blijven aparte controles.
 
-Kopieer het nieuwe archief opnieuw met de Mac-opdracht hierboven. Op de Q-box:
+Voor een bestaande installatiemap en een werkende checkout op de Qbox heeft de updater vanuit die checkout de voorkeur. Hij bouwt eerst een kandidaatimage, test de driver, gebruikt de synclock en bewaart de oude bestanden en image:
 
 ```sh
-cd ~/plenion-reader
-tar -xzf ~/cohvera-plenion-reader.tar.gz
-sudo ./plenion.sh install
-./plenion.sh configure
+sudo python3 scripts/install_reader.py --target /opt/loxberry/plenion-reader
 ```
 
-Het archief bevat geen `data`-map, dus je bestaande configuratie en opgehaalde projecten worden niet vervangen. De container moet opnieuw gebouwd worden met `install`, anders draait nog de vorige reader-code. Er is voor deze stap geen Portal-herstart nodig.
+Gebruik het werkelijke doelpad uit `WorkingDirectory`. Bij een update via het zelfstandige tar-archief kopieer je het nieuwe pakket opnieuw met de Mac-opdracht hierboven. Controleer op de Qbox eerst waar de bestaande service draait en wacht tot een eventuele sync klaar is. Voor Warco:
+
+```sh
+systemctl show cohvera-reader-sync.service -p WorkingDirectory
+cd /opt/loxberry/plenion-reader
+tar -xzf ~/cohvera-plenion-reader.tar.gz
+sudo ./plenion.sh install
+sudo systemctl start cohvera-reader-sync.service
+sudo journalctl -u cohvera-reader-sync.service -n 40 --no-pager
+```
+
+Het archief bevat geen `data`-map, dus je bestaande configuratie en opgehaalde projecten worden behouden. De container moet opnieuw gebouwd worden met `install`. Voer `configure` of `upload-config` alleen uit als de bestaande instellingen moeten veranderen. Als een nieuwe readerfunctie een API-wijziging vereist, rol dan eerst de Portal-update uit.
 
 ### Debian 13: docker.io geïnstalleerd, docker-commando ontbreekt
 
@@ -352,6 +391,44 @@ scp loxberry@10.121.15.44:~/plenion-reader/data/portal-projects.json ~/Downloads
 Selecteer het juiste bedrijf in Cohvera en open Projecten → Projecten uit
 Plenion importeren. Cohvera bepaalt de bedrijfsregels. Bedrijfsprofielen en statusselectie worden uitsluitend in Cohvera beheerd. De export mag maximaal 24 uur oud
 zijn. De opdracht portal maakt alleen het bestand. Voor automatische upload zie hieronder.
+
+## Voertuigen uit RESOURCE meesturen
+
+De onderstaande voertuigfunctionaliteit is lokaal gebouwd en getest in reader 3.12.3. De broncode van de voertuigreader moet nog afzonderlijk naar GitHub worden gepubliceerd. Gebruik het lokaal gebouwde readerpakket voor deze functie zolang de code-update nog niet is gepubliceerd.
+
+Maak op de reader als `loxberry` het bestand `data/vehicle-options.json`. Neem de filterkolom en code over die in HFSQL de voertuigrecords aanduiden. Gebruik voor een numerieke code een JSON-getal. `Restype`, `Soort` en `Voertuig` zijn beschikbare filterkolommen. Gebruik `omschr` als de nummerplaat in de omschrijving staat, bijvoorbeeld `Bestelwagen 1-ABC-123`. De reader houdt de volledige omschrijving bij en haalt de plaat eruit. Voor een afzonderlijk nummerplaatveld kies je `Rescode` of `ExternalCode`.
+
+```json
+{
+  "filterColumn": "Restype",
+  "filterValue": "BEVESTIGDE_CODE",
+  "plateColumn": "omschr"
+}
+```
+
+Sinds reader 3.12.2 is ook onderstaande selectie beschikbaar. Die neemt numerieke codes met voorloopnullen mee. Warco heeft bevestigd dat nummerplaten in `omschr` staan.
+
+```json
+{
+  "filterColumn": "Rescode",
+  "filterValue": "digits",
+  "plateColumn": "omschr"
+}
+```
+
+**Openstaande controle bij Warco (16 december 2026):** volgens de Plenion-lijst Voertuigen zijn 19 voertuigen in gebruik; de numerieke selectie bevat ook historische of andere resources. De exacte selectie van het scherm is nog onbevestigd. Vergelijk op de replica via HFSQL Control Center één voertuig uit die lijst met één voertuig buiten de lijst:
+
+```sql
+SELECT IDResource, Rescode, Restype, Soort, Voertuig, STATUS
+FROM RESOURCE
+WHERE omschr IN ('OMSCHRIJVING ACTIEF VOERTUIG', 'OMSCHRIJVING OUD VOERTUIG')
+```
+
+Vervang beide omschrijvingen door de exacte fichetekst. Vergelijk de geselecteerde IDs daarna met alle 19 voertuigen in Plenion. De betekenis van `STATUS` en de eventuele combinatie van filters zijn nog te bevestigen; de reader ondersteunt op dit moment één selectiecriterium en heeft nog geen aparte actief/inactief-filter.
+
+Bekijk de lijst lokaal met `sudo ./plenion.sh vehicles`. De normale portaalexport neemt daarna de voertuig-ID, nummerplaat, omschrijving en volgende keuringsdatum mee. Een voertuig zonder herkenbare nummerplaat in de omschrijving verschijnt met een lege nummerplaat. Bij een leesfout bij voertuigen gaat de projectexport door en staat de reden in het Qbox-log. Het voertuigoverzicht kan daardoor achterlopen op de nieuwe projectstand. Werk de Portal-API en webapp bij voordat je de gecombineerde import gebruikt.
+
+Controleer na de normale sync de bevestiging `Cohvera bevestigt … voertuigen` in het servicejournaal. Kies in Portal Warco en open **Tools & Solutions → Middleware & Integrations → Plenion-connector → Voertuigenimport**. Als je in Autokeuringen eerder voor Overnemen in Portal gekozen hebt, gebruikt het tv-scherm die handmatig beheerde lijst.
 
 ## Automatisch elke 15 minuten naar Cohvera
 
@@ -457,16 +534,7 @@ dagelijks ververst. Uploadfrequentie verandert dat niet.
 
 De reader meldt bij `sync` de start, het resultaat van uitlezen en het resultaat van uploaden aan Portal. Open daar **Tools → Middleware & Integrations → Q-box-connector** voor het geselecteerde bedrijf. Dezelfde bedrijfs-API-key bepaalt de bestemming van projecten én statusmeldingen. De bestaande HTTPS- of ZeroTier-route blijft gelden.
 
-Installeer eerst de bijgewerkte Portal-versie inclusief de database-migratie `20261023100000_qbox_monitoring`. Werk daarna de reader bij via het gebruikelijke pakket:
-
-```sh
-# In de qbox-connector repository
-python3 scripts/build_reader.py
-tar -xzf dist/cohvera-plenion-reader.tar.gz -C ~/plenion-reader
-cd ~/plenion-reader
-sudo ./plenion.sh install
-sudo ./plenion.sh sync
-```
+Installeer eerst de bijgewerkte Portal-versie inclusief de database-migratie `20261023100000_qbox_monitoring`. Werk daarna de reader bij volgens [Een bestaand pakket bijwerken](#een-bestaand-pakket-bijwerken).
 
 Een al geïnstalleerde timer blijft de bijgewerkte `sync.py` elke 15 minuten uitvoeren. Controleer met `systemctl list-timers cohvera-reader-sync.timer`; op een nieuwe installatie activeer je hem met `sudo ./plenion.sh auto-install`. De configuratie in `data/` blijft behouden.
 

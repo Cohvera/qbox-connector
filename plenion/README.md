@@ -38,7 +38,7 @@ git pull
 docker compose -f docker-compose.yml -f docker-compose.warehouse.yml up -d --build api web
 ```
 
-De Compose-configuratie in de Portal-repository heeft een `migrate`-service die `prisma migrate deploy` uitvoert vóór de API start. Bij een afwijkende deployment moet je dit zelf uitvoeren; de nieuwe kolommen `QboxImport.sourceKind` en `captureSha256` zijn vereist. De Q-box gebruikt dezelfde `QBOX_IMPORT_API_KEY` als Portal. Het doelbedrijf blijft server-side `QBOX_IMPORT_COMPANY`; een payload kan geen ander bedrijf kiezen. Meerdere gelijktijdige bedrijven met aparte Q-box-sleutels zijn nog niet geïmplementeerd.
+De Compose-configuratie in de Portal-repository heeft een `migrate`-service die `prisma migrate deploy` uitvoert vóór de API start. Bij een afwijkende deployment moet je dit zelf uitvoeren; de kolommen `QboxImport.sourceKind` en `captureSha256` zijn vereist. De Q-box gebruikt bij `QBOX_IMPORT_API_KEY` de unieke importsleutel van het doelbedrijf, bijvoorbeeld de waarde van `QBOX_IMPORT_KEY_TOMME` op de Portal-server. Het doelbedrijf volgt de server-side sleuteltoewijzing. De oude globale combinatie met `QBOX_IMPORT_COMPANY` blijft ondersteund voor legacy-installaties.
 
 API-contract v4 accepteert `source_kind=qbox_capture`, het echte bronmoment, een complete projectlijst en een capture-hash. Oudere importversies mogen een eenmaal geaccepteerde v4-import niet overschrijven. Een hash is traceerbaarheid, geen onafhankelijke verificatie door de portal van de originele bestanden. De geauthenticeerde Q-box voert die controle uit.
 

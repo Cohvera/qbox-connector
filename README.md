@@ -21,7 +21,7 @@ De ontvangende API, bedrijfsrechten en tv-weergave blijven in [Cohvera/Portal](h
 
 Er is een eerste installeerbare **LoxBerry-plugin (0.1.0)** met configuratiescherm, verbindingscontrole, handmatig synchroniseren, automatische synchronisatie en statusoverzicht. De plugin neemt een bestaande standalone-configuratie over en bewaart instellingen bij een pluginupdate. De code is lokaal getest; installatie op echte LoxBerry-hardware moet nog als pilot worden gecontroleerd.
 
-Meerdere onafhankelijke Q-boxen met verschillende doelbedrijven vereisen ook een sleutel-naar-bedrijfskoppeling in Portal; momenteel bepaalt `QBOX_IMPORT_COMPANY` op de Portal-server het doelbedrijf.
+Portal ondersteunt een unieke importsleutel per bedrijf (`QBOX_IMPORT_KEY_QHOME`, `QBOX_IMPORT_KEY_TOMME` en `QBOX_IMPORT_KEY_WARCO`). De Qbox gebruikt de sleutel van haar doelbedrijf. Voor oudere installaties is `QBOX_IMPORT_API_KEY` met `QBOX_IMPORT_COMPANY` op de Portal-server nog beschikbaar.
 
 Bestaande Q-box-installaties blijven werken. Het verplaatsen van de broncode wijzigt geen draaiende service of productieconfiguratie.
 
@@ -38,9 +38,28 @@ python3 scripts/build_plugin.py
 python3 scripts/build_reader.py
 ```
 
+## Welke handleiding heb ik nodig?
+
+| Route | Handleiding | Gebruik |
+| --- | --- | --- |
+| Warco: HFSQL-replica → Docker-reader → Portal | [Rechtstreekse HFSQL-reader](plenion/server/README.md) | Projecten, projectstatussen, extra velden, voertuigen, sync-aanvragen en verbindingsdiagnose. |
+| Tomme: Central Data Hub → Python-connector → Portal | [DataHub-connector](docs/INSTALLATIE.md) | Projecten, afzonderlijke upload van voertuigen en optionele NAS-metingen. |
+| Offline HFSQL-bestandskopie → reader → Portal | [Offline-backupverwerking](plenion/README.md) | Afzonderlijke implementatie, met eigen bronconfiguratie en controles. |
+| Bestaande LoxBerry-plugin | [Pluginhandleiding](docs/LOXBERRY.md) | Installatie en beheer van de JSON-connector. |
+
+Controleer de draaiende installatie voordat je instellingen wijzigt:
+
+```sh
+systemctl list-unit-files 'cohvera*' --no-pager
+systemctl show cohvera-reader-sync.service -p LoadState -p WorkingDirectory
+systemctl show cohvera-qbox.service -p LoadState -p ActiveState -p EnvironmentFiles
+```
+
+In december 2026 waren Warco en Tomme aangesloten via respectievelijk de directe HFSQL-reader en de DataHub-connector. Bevestig de actieve installatie en het actuele netwerkadres op de machine zelf.
+
 ## Rechtstreekse Plenion-reader
 
-De nieuwste zelfstandige reader staat in [`plenion/server`](plenion/server/README.md). Bouw met `python3 scripts/build_reader.py`; het pakket komt in `dist/cohvera-plenion-reader.tar.gz`. Installeer het op de Q-box onder `~/plenion-reader`. Deze reader maakt een algemeen JSON-bestand en kan dat via HTTPS elke 15 minuten naar Portal sturen. Stel upload-config in, test sync en activeer auto-install; zie de readerhandleiding. Hij is nog niet in de bestaande LoxBerry-plugin geïntegreerd.
+De nieuwste zelfstandige reader staat in [`plenion/server`](plenion/server/README.md). Bouw met `python3 scripts/build_reader.py`; het pakket komt in `dist/cohvera-plenion-reader.tar.gz`. Voor een bestaande Qbox gebruik je de installatiemap uit `WorkingDirectory`, bij Warco eerder `/opt/loxberry/plenion-reader`. Stel bij een nieuwe installatie upload-config in, test sync en activeer auto-install; zie de readerhandleiding. De reader verstuurt projecten en optioneel voertuigen via HTTPS en controleert aanvragen vanuit Portal. Hij is nog niet in de bestaande LoxBerry-plugin geïntegreerd.
 
 De offline-backuproute staat apart beschreven in [`plenion/README.md`](plenion/README.md). De API-wijzigingen die daarvoor nodig zijn, blijven in Portal.
 

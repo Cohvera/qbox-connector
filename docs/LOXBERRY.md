@@ -26,7 +26,7 @@ Als de nieuwe service niet start, probeert de installer de vorige standalone-ser
 ## 3. In het configuratiescherm
 
 - **Cohvera-portaaladres:** het publieke HTTPS-adres, zonder `/api` achteraan.
-- **Importsleutel:** dezelfde waarde als `QBOX_IMPORT_API_KEY` in de beveiligde Portal-serverconfiguratie. Een leeg veld bij later opslaan behoudt de bestaande sleutel.
+- **Importsleutel:** de waarde van de eigen bedrijfssleutel op Portal (`QBOX_IMPORT_KEY_TOMME`, `QBOX_IMPORT_KEY_QHOME` of `QBOX_IMPORT_KEY_WARCO`). Een leeg veld bij later opslaan behoudt de bestaande sleutel.
 - **Bronmodus:** Central Data Hub voor alle huidige projecten, of de oude tv-export als terugvaloptie.
 - **Bronadressen:** de bestaande LAN-adressen; HTTP is mogelijk binnen het LAN. Naar Cohvera blijft HTTPS verplicht.
 - **Controle-interval:** bijvoorbeeld 60 seconden. Dit versnelt niet de dagelijkse aanlevering vanuit Plenion zelf.
@@ -37,7 +37,7 @@ Sla eerst op. Klik **Bron & bereikbaarheid testen**. Dat leest de bron en contro
 
 Schakel **Automatisch synchroniseren** in en sla op om periodiek door te sturen. Uitschakelen pauzeert volgende automatische synchronisaties; een lopende aanvraag mag nog afronden. Handmatig synchroniseren blijft mogelijk terwijl de automatische werking gepauzeerd is.
 
-Het doelbedrijf komt momenteel van `QBOX_IMPORT_COMPANY` op de Portal-server. Deze plugin voegt nog geen aparte sleutel-naar-bedrijfskoppeling toe voor meerdere Q-boxen van verschillende bedrijven.
+Portal bepaalt het doelbedrijf uit de ontvangen importsleutel. Voor oudere installaties blijft de globale sleutel `QBOX_IMPORT_API_KEY` in combinatie met `QBOX_IMPORT_COMPANY` op de Portal-server beschikbaar.
 
 ## Bestanden op de Q-box
 

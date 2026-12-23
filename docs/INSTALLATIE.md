@@ -21,7 +21,9 @@ De oudere `tv`-modus leest alleen:
 - `http://www.tomme-energie.lan/projecten-tv/tv-project-data.json`
 - `http://www.tomme-energie.lan/projecten-tv/tv-refresh-status.json`
 
-De oudere tv-modus bevat alleen **In Uitvoering**. De nieuwe datahub-modus bevat alle als huidig gemarkeerde projectversies, met originele status en afsluitindicator. Voertuigen, documenten en andere gegevens worden in deze eerste versie niet verstuurd. Per minuut wordt de bron gecontroleerd. Alleen gewijzigde gegevens worden verstuurd; ongewijzigde gegevens worden na zes uur opnieuw bevestigd. Dit maakt de dagelijkse Plenion-bronkopie niet realtime.
+De oudere tv-modus bevat alleen **In Uitvoering**. De datahub-modus bevat alle als huidig gemarkeerde projectversies, met originele status en afsluitindicator. De bron wordt standaard per minuut gecontroleerd. Ongewijzigde projectgegevens worden na zes uur opnieuw bevestigd. Dit verandert de actualiteit van de originele Plenion-bronkopie niet.
+
+Met `QBOX_TV_ENABLED=1` haalt de connector aanvullend `tv-vehicles.json` op via `QBOX_SOURCE_URL`; optionele NAS-metingen komen van `QBOX_NAS_URL`. De tv-upload gebeurt via een apart verzoek bij iedere poll, ook als het projectbestand ongewijzigd is. Voor voertuigen is deze route in gebruik bij Tomme. Voor de directe HFSQL-reader bij Warco zie [Voertuigen uit RESOURCE](../plenion/server/README.md#voertuigen-uit-resource-meesturen).
 
 ## 1. Bereid Cohvera voor — op de portaalserver
 
@@ -42,10 +44,10 @@ openssl rand -base64 32 | tr '+/' '-_' | tr -d '=\n'; printf '\n'
 Voeg aan Portal's `.env` toe, zonder bestaande regels te vervangen:
 
 ```dotenv
-QBOX_IMPORT_API_KEY=PLAK_HIER_DE_NIEUWE_SLEUTEL
+QBOX_IMPORT_KEY_TOMME=PLAK_HIER_DE_NIEUWE_SLEUTEL
 ```
 
-Bewaar deze waarde: dezelfde sleutel komt straks op de Q-box. Gebruik niet de Warehouse-sleutel. Opslaan in nano: Ctrl+O, Enter, Ctrl+X.
+Bewaar deze waarde: dezelfde sleutel komt straks op de Q-box bij `QBOX_IMPORT_API_KEY`. Gebruik voor een ander bedrijf diens eigen unieke sleutel (`QBOX_IMPORT_KEY_QHOME` of `QBOX_IMPORT_KEY_WARCO`). Opslaan in nano met Ctrl+O, Enter, Ctrl+X. Een bestaande, geldige bedrijfssleutel kan behouden blijven. De oude globale combinatie `QBOX_IMPORT_API_KEY` en `QBOX_IMPORT_COMPANY` op Portal is een legacy-optie.
 
 Maak vóór de update een databasebackup volgens jullie normale deploymentprocedure. Deze versie voegt bronreferenties aan projecten toe en een importstatus-tabel. De bestaande `migrate`-service voert de migratie uit bij deployment.
 
@@ -104,6 +106,7 @@ QBOX_PORTAL_URL=https://portal.cohvera.be
 QBOX_IMPORT_API_KEY=DEZELFDE_NIEUWE_SLEUTEL_ALS_IN_PORTAL
 QBOX_POLL_SECONDS=60
 QBOX_STATE_FILE=/var/lib/cohvera-qbox/state.json
+QBOX_TV_ENABLED=1
 ```
 
 Gebruik jullie echte publieke portaaladres, zonder `/api`. Opslaan: Ctrl+O, Enter, Ctrl+X. De importsleutel wordt uitsluitend naar Cohvera gestuurd, nooit naar de LAN-bron. Redirects worden geweigerd.
@@ -160,6 +163,34 @@ De connector heeft geen inkomende poort nodig. Alleen uitgaand HTTPS naar Cohver
 
 ## Onderhoud
 
+### Tomme: de actieve DataHub-connector controleren
+
+Op de machine die Tomme importeert (eerder LoxBerry op `192.168.10.78`):
+
+```sh
+systemctl show cohvera-qbox.service -p LoadState -p ActiveState -p FragmentPath
+sudo grep -E '^QBOX_(TV_ENABLED|SOURCE_URL|SOURCE_MODE|DATAHUB_URL)=' /etc/cohvera-qbox/qbox.env
+sudo journalctl -u cohvera-qbox.service -n 40 --no-pager
+```
+
+De twee bevestigingen in het log zijn afzonderlijk. `Cohvera bevestigt … projecten` betekent dat een projectimport is aanvaard. `Cohvera bevestigt tv-gegevens: voertuigen True` betekent dat Portal een voertuigenlijst heeft ontvangen.
+
+| Fout | Controle en herstel |
+| --- | --- |
+| HTTP 401 bij Cohvera | Vergelijk `QBOX_IMPORT_API_KEY` in de Qbox-configuratie met `QBOX_IMPORT_KEY_TOMME` in Portal. Na wijziging van de Qbox-configuratie, herstart `cohvera-qbox`. Na wijziging van de Portal-.env, maak de API-container opnieuw aan. |
+| Data Hub-bronstand is verlopen | Controleer de Qbox-klok met `date -Is` en `timedatectl status`; vergelijk met de brontijd uit `/api/v1/tv/projects` op de DataHub. De connector weigert een bron van minstens 24 uur oud of meer dan vijf minuten in de toekomst. |
+| Voertuigenbron niet beschikbaar | Controleer de bereikbaarheid en het antwoord van `QBOX_SOURCE_URL/tv-vehicles.json` vanaf de Qbox. Een ontbrekende lijst wordt als ontbrekende bron gerapporteerd. |
+| Geen sync-aanvraag zichtbaar in Middleware | Deze DataHub-connector draait volgens zijn eigen pollinterval. De handmatige sync-knop hoort bij de directe HFSQL-reader. Gebruik servicejournaal of herstart voor een nieuwe automatische poging vanaf de machine. |
+
+Op 14 december 2026 stond de Tomme-Qbox nog op 10 november en was NTP uitgeschakeld. Na `sudo timedatectl set-ntp true`, bevestigde tijdsynchronisatie en `sudo systemctl restart cohvera-qbox.service` accepteerde Portal 1.115 projecten én de voertuigen-/NAS-upload. In de middleware waren die dag zeven geïmporteerde voertuigen zichtbaar. Dit zijn historische verificatieresultaten, geen vaste verwachte aantallen.
+
+Als je alleen een importsleutel in de Portal-.env hebt gewijzigd, laad je de nieuwe waarde op de Portal-server met:
+
+```sh
+cd /root/Portal
+docker compose -f docker-compose.yml -f docker-compose.warehouse.yml up -d --no-deps --force-recreate api
+```
+
 Nieuwe scriptversie op de Q-box plaatsen en herstarten:
 
 ```sh
@@ -188,7 +219,9 @@ pnpm --filter @cohvera/web typecheck
 
 De tests gebruiken fictieve gegevens en nagebootste netwerk/database-antwoorden. Ze controleren authenticatie, bronvalidatie, dubbele imports, oudere snapshots, retries en behoud van lokale velden. De echte PostgreSQL-migratie en Q-box-installatie moeten afzonderlijk in de deploymentomgeving gecontroleerd worden.
 
-## Tijdelijk importeren onder Q-Home
+## Historische werkwijze: tijdelijk importeren onder Q-Home
+
+Dit betrof de installatie met de oude globale importsleutel. Gebruik voor nieuwe bedrijfsgebonden koppelingen de unieke sleutel van het bedoelde bedrijf. Tomme wordt sinds de geslaagde import op 14 december 2026 via zijn eigen bedrijfskoppeling gebruikt. Controleer bij een bestaande machine de actuele koppeling in Portal.
 
 Voeg **op de Portal-server** aan de Portal `.env` toe:
 
@@ -212,7 +245,7 @@ Nog geen bevestiging gezien? Controleer eerst `sudo systemctl status cohvera-qbo
 
 ## Bestaande installatie uitbreiden naar alle statussen
 
-Voer dit in deze volgorde uit. Het doelbedrijf blijft de ingestelde `QBOX_IMPORT_COMPANY` (bij jullie voorlopig `QHOME`). Er worden geen bestaande projecten naar een ander bedrijf verplaatst.
+Voer dit in deze volgorde uit. Het doelbedrijf volgt de bedrijfssleutel van de connector, of de legacy-instelling `QBOX_IMPORT_COMPANY` als die route nog wordt gebruikt. Er worden geen bestaande projecten naar een ander bedrijf verplaatst.
 
 1. Zet de gewijzigde Portal-code op GitHub, haal hem op de portaalserver op en bouw **de hele Portal** opnieuw, inclusief web en migraties:
 
